@@ -9,21 +9,27 @@
 #     which also removes the need for patchwork (not installed in the PADLOC R env)
 #   * PNG output (svglite, which ggsave needs for .svg, is not installed)
 #   * the hachiman_type_I filter of the original is kept but guarded (no such row here)
-#   * motifs observed in the methylation data with no matching R-M gene are NOT plotted; they are
-#     named in the caption instead (see the duplicate-motif rule in motif_sources_common.R)
-# Usage: Rscript plot_motif_presence.R <observed.tsv> <rm.genes.tsv> <padloc_per_protein.csv> <motifs_with_RM_genes.tsv> <out_prefix> [ecor_metadata.txt] [ecor_phylogroups.tsv] [strain_label]
+#   * motifs observed in the methylation data with no matching R-M gene are plotted in the
+#     "Unassigned (methylation only)" facet (2026-11-09; before: caption only). Likely crosstalk and
+#     --exclude=M1,M2 motifs are named in the caption instead (see methylation_only_motifs())
+# Usage: Rscript plot_motif_presence.R <observed.tsv> <rm.genes.tsv> <padloc_per_protein.csv> <motifs_with_RM_genes.tsv> <out_prefix> [ecor_metadata.txt] [ecor_phylogroups.tsv] [strain_label] [--exclude=M1,M2]
 suppressPackageStartupMessages({
   library(ggplot2)
   library(dplyr)
 })
 args <- commandArgs(trailingOnly = TRUE)
+EXCLUDE_ARGS <- grep("^--exclude=", args, value = TRUE)   # --exclude=M1,M2: motifs never plotted
+args <- args[!grepl("^--exclude=", args)]
 if (length(args) < 5) stop("usage: plot_motif_presence.R <observed.tsv> <rm.genes.tsv> <padloc_per_protein.csv> <motifs_with_RM_genes.tsv> <out_prefix> [ecor_metadata.txt] [ecor_phylogroups.tsv] [strain_label]")
 source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])),
                  "motif_sources_common.R"))
 
 STRAIN <- if (length(args) >= 8 && nzchar(args[8])) args[8] else "E. coli K-12 MG1655"  # row label
 
-long <- read_motif_sources(args[1], args[2], args[3])
+long0 <- read_motif_sources(args[1], args[2], args[3])
+EXCLUDE <- parse_exclude(EXCLUDE_ARGS)
+meth_only <- methylation_only_motifs(long0, args[4], NULL, EXCLUDE)
+long <- bind_rows(long0, meth_only$rows)
 toplot <- summarise_motifs(long) %>% mutate(strain = STRAIN, present = "present")
 
 # original filter: Hachiman is a non-specific defence system, its motif came from another organism
@@ -32,16 +38,16 @@ toplot <- toplot %>% filter(!grepl("hachiman", family, ignore.case = TRUE))
 toplot <- join_ecor_metadata(toplot, "strain", if (length(args) >= 6) args[6] else NULL,
                              if (length(args) >= 7) args[7] else NULL)
 
-meth <- read_methylation_motifs(args[4])
 fig_w <- fig_width(nrow(toplot))
 cap_chars <- caption_chars(fig_w, 11 * 0.8)  # caption font size in pt
-caveat <- unassigned_caption(meth, cap_chars)
+caveat <- methylation_only_motifs(long0, args[4], NULL, EXCLUDE, width = cap_chars)$caption
 nomotif <- no_motif_caption(args[3], cap_chars)
 for (x in c(caveat, nomotif)) if (!is.null(x)) cat(x, "\n")
 
 cat("motifs:", nrow(toplot), "| families:", length(unique(toplot$family)), "\n")
 print(as.data.frame(toplot %>% select(motif_label, family, sources, n_genes, genes)), right = FALSE)
 
+toplot$family <- order_families(toplot$family)
 # x order: by family, then motif, so the facets read left to right
 x_levels <- toplot %>% arrange(family, motif_label) %>% pull(motif_label) %>% unique()
 toplot$motif_label <- factor(toplot$motif_label, levels = x_levels)
@@ -76,6 +82,10 @@ p <- ggplot(toplot, aes(x = motif_label, y = strain)) +
 
 write.csv(toplot %>% select(strain, motif, motif_label, family, motif_kind, sources, n_sources, n_genes, genes),
           paste0(args[5], "_motif_presence_plotted_data.csv"), row.names = FALSE)
+if (!is.null(meth_only$table)) {   # every methylation-only motif and what was done with it
+  write.csv(meth_only$table, paste0(args[5], "_methylation_only_motifs.csv"), row.names = FALSE)
+  print(as.data.frame(meth_only$table %>% select(source, Motif, type, sites, status)), right = FALSE)
+}
 np <- not_plotted_table(args[3])
 if (!is.null(np)) {
   write.csv(np, paste0(args[5], "_proteins_not_plotted.csv"), row.names = FALSE)

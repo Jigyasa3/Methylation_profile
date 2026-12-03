@@ -12,6 +12,7 @@ suffix stripped, the same normalisation the plot scripts use.
 Output: one TSV with a `section` column (source_inventory / plotted_vs_sources / unassigned / note).
 """
 import argparse
+import os
 import re
 
 import pandas as pd
@@ -34,6 +35,37 @@ def cells(v):
     return out
 
 
+def methylation_only(path, source, type_col, exclude, linked):
+    """Unassigned (n_matched_genes == 0) motifs of a *_motifs_with_RM_genes.tsv, with the plot scripts' status
+    (methylation_only_motifs() in motif_sources_common.R): excluded / crosstalk / added to existing column /
+    plotted as Unassigned."""
+    if not path or not os.path.exists(path):
+        return []
+    d = pd.read_csv(path, sep="\t")
+    if d.empty:
+        return []
+    d["motif_norm"] = d["Motif"].map(lambda v: expand_n(str(v).upper()))
+    n = pd.to_numeric(d["n_matched_genes"], errors="coerce").fillna(0)
+    assigned = d[n > 0].groupby("motif_norm")["Methylation_type"].apply(set)
+    out = []
+    for _, r in d[n == 0].iterrows():
+        other = sorted(assigned.get(r.motif_norm, set()) - {r.Methylation_type})
+        flag = r["flag"] if "flag" in d.columns and not pd.isna(r["flag"]) else ""
+        if r.motif_norm in exclude:
+            status = "excluded"
+        elif other or flag == "likely_5mC_crosstalk":
+            status = "crosstalk"
+        elif r.motif_norm in linked:
+            status = "added to existing column"
+        else:
+            status = "plotted as Unassigned"
+        out.append({"source": source, "motif": r.motif_norm, "Motif": r.Motif,
+                    "type": r[type_col] if type_col in d.columns else r.Methylation_type,
+                    "sites": r["Methylated_sites"] if "Methylated_sites" in d.columns else r["nDetected"],
+                    "status": status, "other": "/".join(other)})
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--observed", required=True, help="*_MicrobeMod_RM_genes_with_observed_motifs.tsv")
@@ -41,6 +73,8 @@ def main():
     p.add_argument("--padloc", required=True, help="*_padloc_rebase_motifs_per_protein.csv")
     p.add_argument("--motifs-with-genes", required=True, help="*_MicrobeMod_motifs_with_RM_genes.tsv")
     p.add_argument("--plotted", required=True, help="*_motif_by_source_plotted_data.csv")
+    p.add_argument("--exclude", default="", help="comma-separated motifs the plots were told not to draw "
+                                                 "(--exclude=M1,M2 of the plot scripts)")
     p.add_argument("--out", required=True)
     a = p.parse_args()
 
@@ -57,6 +91,13 @@ def main():
     }
     padloc_all = sorted({m for v in pad["assignment"] for m in cells(v)})
     padloc_alt = [m for m in padloc_all if m not in src["PADLOC (best hit)"]]
+
+    # methylation-only motifs (no R-M gene): plotted in the Unassigned facet unless excluded or crosstalk
+    exclude = {expand_n(m.strip().upper()) for m in re.split(r"[,;\s]+", a.exclude) if m.strip()}
+    linked = set().union(*src.values())
+    meth_only = methylation_only(a.motifs_with_genes, "MM-obs", "Methylation_type", exclude, linked)
+    plottable = [r for r in meth_only if r["status"] in ("plotted as Unassigned", "added to existing column")]
+    src["Methylation only (no R-M gene)"] = sorted({r["motif"] for r in plottable})
 
     rows = []
     for name, motifs in src.items():
@@ -78,16 +119,16 @@ def main():
          "detail": "; ".join(sorted(plotted_set - union)) or "none"},
     ]
 
-    # motifs observed in the methylation data that matched no R-M gene
-    mwg["motif_norm"] = mwg["Motif"].map(expand_n)
-    assigned_types = mwg.loc[mwg["n_matched_genes"] > 0].groupby("motif_norm")["Methylation_type"].apply(list)
-    for _, r in mwg[mwg["n_matched_genes"] == 0].iterrows():
-        other = assigned_types.get(r.motif_norm, [])
-        why = (f"same motif is assigned as {'/'.join(other)} - likely {'/'.join(other)}/"
-               f"{r.Methylation_type} crosstalk; plotted once, as {'/'.join(other)}"
-               if other else "no R-M gene for this motif in this genome")
-        rows.append({"section": "unassigned", "item": f"{r.Motif} ({r.Methylation_type})",
-                     "n": int(r.Methylated_sites), "detail": f"n_matched_genes=0; {why}"})
+    # motifs observed in the methylation data that matched no R-M gene, and what the plots did with them
+    for r in meth_only:
+        why = {"excluded": "excluded by request (--exclude); not plotted",
+               "crosstalk": f"same motif {'assigned as ' + r['other'] if r['other'] else 'also called 5mC'} - "
+                            "likely crosstalk; not plotted, named in the caption",
+               "added to existing column": "same motif already plotted from a gene-linked source; "
+                                           f"{r['source']} added to that column",
+               "plotted as Unassigned": "no R-M gene for this motif in this genome; plotted as Unassigned"}[r["status"]]
+        rows.append({"section": "unassigned", "item": f"{r['Motif']} ({r['type']})",
+                     "n": int(r["sites"]), "detail": f"{r['source']}; n_matched_genes=0; {why}"})
 
     # --- per-motif check: source set (which drives the tile colour), gene count, colour ---
     # recompute each motif's supporting sources and genes straight from the input files
@@ -95,6 +136,8 @@ def main():
                  "MM-REBASE": (mm, "Gene", "Homolog motif"),
                  "PAD+DF": (pad, "protein_id", "assignment")}
     support, motif_genes = {}, {}
+    for r in plottable:                 # methylation-only: a source, but no gene
+        support.setdefault(r["motif"], set()).add(r["source"])
     for src, (df, gcol, mcol) in gene_cols.items():
         for _, row in df.iterrows():
             ms = cells(row[mcol])

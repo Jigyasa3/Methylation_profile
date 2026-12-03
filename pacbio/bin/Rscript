@@ -1,0 +1,6 @@
+#!/bin/bash
+# Rscript from the PADLOC container: R 4.3.1 + dplyr, ggplot2, tidyr, stringr, tibble, ragg
+# (replaces /tools/padloc/bin/Rscript; the system Rscript is broken)
+source "$(dirname "$0")/../env.sh"
+# bin/Rprofile.R makes sort() byte-order, as on the cluster (see there)
+exec apptainer exec --env R_PROFILE_USER="$SC/bin/Rprofile.R" "$PADLOC_SIF" Rscript "$@"

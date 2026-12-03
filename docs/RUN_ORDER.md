@@ -435,3 +435,154 @@ a check 7 (`--extra-tsv`, `--base-motifs-csv`: merged list == base + TSV, each o
 byte-identically without them. Old versions in `vectors/scripts/history/*.20261008-before-extra-motifs`.
 Result (all 7 checks passed): REBASE NIES-39 motifs on pJMH224 — GCSGC 11, CGATCG 9, CTGGAG 2, GGTNACC 2, RCATGY 1;
 count 0: CCGCGG, CGTACG, GACNNNGTC, TACGTA, and ATGCAT (shared with JMH MM-obs). PNG also in `output_files_plots/`.
+
+---
+
+## Additions of 2026-11-09 (main folders and `pacbio/`)
+
+Developed on *Eggerthella lenta* 2243 (PacBio Revio, 1 contig). The drivers run them automatically. Steps 17-21
+are side steps of driver B: no earlier step reads their output, so rerunning one clears no other step's marker
+(step 21 reads 19-20: delete `21.done` too after rerunning those).
+
+### 1q. Genome QA of the reference (report only)
+- **Script** `stageA_run_tools/run_genome_qa.sh <genome.fasta> <aligned.sorted.bam> <outdir> <prefix> [threads]`
+  (+ `genome_qa.py`, standard library + samtools/minimap2); driver A runs it after step 1 → `analysis/genome_qa/`
+- 1 assembly stats (seqkit, QUAST without reference) · 2 completeness (CheckM2 1.0.1, `CHECKM2DB`) ·
+  3 circularity (junction-spanning reads, end clipping, end overlap, dnaA position: prodigal + hmmsearch with KEGG
+  K02313, `DNAA_HMM`, adaptive threshold 129.33) · 4 read support (coverage + clip hotspots in 1 kb windows) ·
+  5 alignment quality (mapping summary, MAPQ, split reads, read length + clipping)
+- **Out** `<P>_genome_qa_report.txt`, `_genome_qa_summary.tsv`, `_contigs.tsv`, and `1_assembly/` … `5_alignment/`.
+  The reference is never changed. The CheckM2 container's DIAMOND needs a CPU with AVX2.
+
+### 12-13 changed. Methylation-only motifs are plotted; `--exclude`
+- Motifs observed in the methylation data with **no matching R-M gene** were only named in the caption; they are
+  now drawn in their own facet, **"Unassigned (methylation only)"** (tile number 0, modification type in the axis
+  label). Likely crosstalk (same motif assigned as another type, or flagged `likely_5mC_crosstalk`) stays in the
+  caption. Every such motif and what was done with it: `motif_plots/<P>_methylation_only_motifs.csv`.
+- Driver B's optional 5th argument `[exclude motifs]` (e.g. `RC`) is passed to steps 12-13 as `--exclude=M1,M2`:
+  those motifs are never drawn and are named in the caption. Changing it does not reset markers: delete
+  `analysis/.motif_steps/12.done` to redraw. Step 13 applies the same rules when recomputing the plot.
+
+### 11 fixed. Fused proteins listed once per domain
+MicrobeMod can list one protein twice (E. lenta `contig_1_1069`: Type I MT and SP rows, same operon and homolog);
+step 11 now keeps one row per gene with the gene types joined (`MT/SP`) instead of failing.
+
+### 17. Per-site methylation evidence at every candidate motif
+- **Script** `stageC_motifs_plots/motif_methylation_evidence.py --genome … --per-protein … --plotted … --modkit-bed <X>_low.bed [--pb-csv <X>.basemods.csv.gz] --out …`
+- **Out** `rebase_motifs/<P>_motif_methylation_evidence.tsv`
+- The reverse question to motif calling: for every REBASE-predicted motif (best hits and `check` alternatives),
+  every plotted motif (methylation-only ones are positive controls) and the controls GATC / CCWGG / GANTC, is the
+  modifiable base methylated at its genome occurrences, even weakly? Verdict per motif from its best position:
+  `methylated` (PacBio ≥ 50 % of sites with score ≥ 30, or modkit median ≥ 50 %), `partial` (≥ 10 % and ≥ 5x
+  background), `not methylated`. N positions get no verdict.
+
+### 18. DNA-modification defense systems heatmap
+- **Script** `Rscript stageC_motifs_plots/plot_dna_defense_presence.R <padloc_filtered.csv> <df_systems.tsv> <df_genes.tsv> <out_prefix> [label]`
+- **Out** `motif_plots/<P>_dna_defense_presence_heatmap.png` + `_plotted_data.csv`
+- Complete Pt-Dnd (DndA-E + DndF-H), Pt-Ssp (SspA-D + SspF-H), BREX, Vsr/VSPR, Hachiman, DdmDE, coloured by which
+  tool called them. Only systems a tool called count, never single HMM hits.
+
+### 19-20. Domain architecture of every DNA MTase (19) and restriction endonuclease (20)
+- **Script** `stageC_motifs_plots/rm_domains.py --enzyme mtase|rease …` + `plot_rm_domains.R`, then
+  `motif_methylation_evidence.py --mtase-pieces …` → `analysis/mtase_domains/`, `analysis/rease_domains/`
+- Enzyme set: MicrobeMod MT/RE genes, PADLOC/DefenseFinder MTase/REase names, and any protein with a Pfam DNA-MTase
+  (19) or REase-specific (20) domain, so MTases outside R-M loci are included. Domains: Pfam 37 (`--cut_ga`) +
+  MicrobeMod R-M HMMs. Overlapping domains become one piece, unannotated stretches ≥ 100 aa are pieces too; each
+  piece is BLASTP-searched against REBASE (best hit + best motif-bearing hit), and that motif's per-site evidence
+  is reported.
+- **Out** `<P>_<e>_proteins.tsv`, `_domains.tsv`, `_pieces_rebase.tsv`, `_domains_report.txt`, `_domains.png`,
+  `_motif_methylation_evidence.tsv`. Needs `PFAM_HMM` (Pfam-A.hmm 37.0); skipped with a warning without it.
+
+### 21. R-M system maps (last step)
+- **Script** `stageC_motifs_plots/rm_systems.py` + `plot_rm_systems.R` → `analysis/rm_systems/`
+- Every MTase/REase of 19-20 that has other R-M proteins: grouped by a tool (MicrobeMod operon, PADLOC or
+  DefenseFinder system) or as R-M neighbours ≤ 3 genes apart on the same strand. All members get the step-19
+  analysis; one gene map with domains and motifs.
+- **Out** `<P>_rm_systems.tsv`, `_rm_systems_genes.tsv`, `_rm_systems_pieces_rebase.tsv`, `_rm_systems_report.txt`,
+  `_rm_systems.png`.
+
+---
+
+## PacBio pipeline (`pacbio/`)
+
+For PacBio HiFi BAMs from `ccs` + `jasmine --6ma --keep-kinetics`: MM/ML tags `A+a.` (6mA, both strands) and
+`C+m?` (5mC, **CpG only**), no 4mC, plus per-base kinetics (fi/fp/ri/rp). Self-contained copy of the pipeline;
+nanopore samples run through it exactly as through the main folders. Overview: [`../pacbio/README.md`](../pacbio/README.md).
+
+### Configuration: `pacbio/env.sh`
+All locations in one file (a value already exported wins). `bin/` wraps the tools behind fixed names:
+`defense-finder` adds `--models-dir`, `padloc` runs the container with `--data`, `MicrobeMod` puts the newer
+modkit first, `Rscript` runs the PADLOC container's R with `Rprofile.R` (byte-order sort, see README).
+
+Example: the values used for the *E. lenta* 2243 run on the Rubin lab cluster (2026-10-26 / 2026-11-09):
+```bash
+DB=/groups/rubin/databases
+MICROBEMOD_ENV=$DB/microbemod/envs                      # MicrobeMod 1.5.0, prodigal 2.6.3, HMMER 3.4, BLAST+ 2.16.0
+MODKIT_ENV=$DB/ont_modkit/env                           # modkit 0.6.3 (the MicrobeMod env has 0.4.0)
+DEFENSEFINDER_ENV=$DB/DefenseFinder                     # DefenseFinder 3.0.0 / MacSyFinder 2.1.4
+DEFENSEFINDER_MODELS=$DB/DefenseFinder_models/3.1.0     # defense-finder-models 3.1.0 + CasFinder 3.1.0
+PADLOC_SIF=/shared/software/padloc/2/container/padloc.sif   # PADLOC 2.0.0, R 4.3.1
+PADLOC_DB=$DB/padloc_dependencies/padloc-db-ver2        # PADLOC-DB v2.0.0
+SMRT_BIN=$DB/smrtlink/26.2/smrtcmds/bin                 # SMRT Link 26.2
+PFAM_HMM=/shared/software/interproscan/5.69-101.0/data/pfam/37.0/pfam_a.hmm
+CHECKM2DB=/shared/db/checkm2/1.0.1/CheckM2_database/uniref100.KO.1.dmnd
+DNAA_HMM=$DB/KEGG_kofamscan/profiles/K02313.hmm
+# REBASE_DB default (inside the MicrobeMod env): 540,579 proteins, 2023-10-29 - identical to the cluster copy
+```
+
+### Platform detection
+`detect_platform` (env.sh): `PLATFORM` if set, else `platform.txt` next to the BAM (written by step 1), else the
+`@RG PL:PACBIO` header tag. Steps 1 and 5 and driver B branch on it.
+
+### Steps that differ on PacBio data
+| Step | Script | What changes |
+|---|---|---|
+| 1 | `stageA_run_tools/align_methylation_bam.sh` | `minimap2 -ax map-hifi -y` (tags kept as for nanopore); writes `alignment/platform.txt` |
+| 5 | `stageA_run_tools/run_microbemod_call_methylation.sh` | `MicrobeMod call_methylation -m 6mA` (5mC is CpG-only, no 4mC); same for 8c |
+| 5k | `stageA_run_tools/run_smrtlink_basemods.sh <bam> <ref> <outdir> <prefix> [threads] [maxCoverage=1000]` | SMRT Link kinetics, see below |
+| 8p | `stageB_postprocess/pbmotifs_with_RM_genes.py` | SMRT Link motifs → MicrobeMod R-M genes |
+| 12-13 | plot scripts (9th argument = PB-obs table), crosscheck `--pb-observed` | 4th source **PB-obs**; second plot set at Qmod 13 |
+| 16 | `stageB_postprocess/compare_pacbio_vs_microbemod_motifs.py` | all motif sources side by side |
+| 17 | `motif_methylation_evidence.py --pb-csv` | kinetics evidence as well as modkit |
+
+### 5k. SMRT Link base modifications and motifs (driver A)
+`ccs-kinetics-bystrandify` (one pseudo-read per strand, ip/pw tags) → `pbmm2 align --preset HIFI --sort` +
+`pbindex` → `ipdSummary --identify m6A,m4C --pvalue 0.05 --methylFraction --maxCoverage $MAXCOV` (default 1000) →
+`pbmotifmaker find` + `reprocess` at two cut-offs: **Qmod ≥ 100** (PacBio default) and **Qmod ≥ 13** (p < 0.05,
+the usual site threshold in methods sections).
+**Out** `smrtlink_basemods/<X>.basemods.gff/.csv.gz`, `<X>.motifs_score{100,13}.csv/.gff`,
+`<X>.sites_p0.05_m6A_modified_base.tsv`, `<X>.sites_p0.05_m4C.tsv`, `params.txt`, per-substep markers in `.steps/`.
+The bystrandified reads must **not** go to MicrobeMod: reverse-strand reads are reverse-complemented but keep the
+original MM/ML tags. Disk: the aligned bystrand BAM is about the size of the input (253 GB BAM → 269 GB folder).
+
+### 8p. PB-obs: SMRT Link motifs linked to R-M genes
+`pbmotifs_with_RM_genes.py --motifs <X>.motifs_score{100,13}.csv --rm-genes <X>.rm.genes.tsv --outdir pacbio_combined --prefix <P>_PBkinetics[_score13]`.
+Step 8's rules (imported from `combine_MicrobeMod_motifs_with_RM_genes.py`): same length, IUPAC-compatible on
+either strand, type must agree (m6A↔6mA, m4C↔4mC), never Type IV. A `modified_base` motif (kinetic signal not
+classified) matches on motif alone, marked "motif methylation type unknown". pbmotifmaker's two strands of a
+non-palindromic motif are collapsed to one row. Outputs have step 8's columns, so the plot scripts read them as is.
+
+### 12-13 on PacBio
+Heatmaps with four sources (MM-obs, **PB-obs** = Qmod 100, MM-REBASE, PAD+DF) → `motif_plots/`, and the same with
+the Qmod 13 motif set → `motif_plots_pb13/` (row label gets "(PacBio Qmod>=13)"); step 13 cross-checks both sets.
+Methylation-only PB-obs motifs are drawn in the Unassigned facet with PacBio's own type names (m4C, ...).
+
+### 16. PacBio vs MicrobeMod motif table
+`compare_pacbio_vs_microbemod_motifs.py --pb100 … --pb13 … --mm-motifs … --mm-rm-genes … --per-protein … --out pacbio_combined/<P>_pacbio_vs_microbemod_motifs.tsv`:
+one row per motif from PB-100, PB-13, MM-obs, MM-REBASE, PAD+DF (identical or reverse complement = same motif),
+`found_by`, `iupac_compatible_with` (e.g. a degenerate PB-13 motif covering a specific REBASE one, not merged),
+and a short `verdict`.
+
+### SMALR feasibility (`pacbio/smalr_feasibility/`, not in the drivers)
+Two scripts from the 2026-11-09 check of whether SMALR's single-molecule (SMp) mode can use HiFi per-strand
+kinetics: (a) `count_motifs_per_strand_read.py` counts usable motif occurrences per strand-read on a reproducible
+sample of the step-5k bystrandified BAM; (b) `b_sanity_check.py` (Python 2.7, SMALR env) checks that a subset BAM
+loads through the exact pbcore/pysam calls SMALR makes. No methylation calls. Usage in `pacbio/README.md`.
+
+### Reproducibility of `pacbio/` (2026-12-02)
+`pacbio/drivers/run_defense_methylation_sample.sh` + `run_motif_steps_sample.sh <sample> Elen2243wt 12 '<label>' RC`,
+run from this repository with `env.sh` set to the example values above, on a scratch copy of the E. lenta 2243
+sample whose step 1-5, 1q and 5k folders were links to the original run (so drivers A's steps were skipped and
+5b-21 recomputed): 59 output files, **57 byte-identical** to the original 2026-11-09 run; the other two
+(`rebase_motifs/<P>_run_info.txt`, the step-8 `*_methylated_sites_check_report.txt`) differ only in the date and
+input-path lines. Not rerun: steps 1-5, 1q, 5k themselves.

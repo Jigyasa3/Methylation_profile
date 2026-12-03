@@ -228,10 +228,96 @@ summarise_motifs <- function(long_tbl) {
     group_by(motif, motif_label, family, motif_kind) %>%
     summarise(sources   = paste(sort(unique(as.character(source))), collapse = " + "),
               n_sources = n_distinct(source),
-              n_genes   = n_distinct(gene),
-              genes     = paste(sort(unique(gene)), collapse = "; "),
+              n_genes   = n_distinct(gene[!is.na(gene)]),   # methylation-only rows carry no gene
+              genes     = paste(sort(unique(gene[!is.na(gene)])), collapse = "; "),
               .groups = "drop") %>%
     arrange(family, desc(n_sources), motif)
+}
+
+# ---- Methylation-only motifs (added 2026-11-09) ---------------------------------------------------------
+# A motif observed in the methylation data that matches no R-M gene used to be named only in the caption
+# ("Not plotted"). It is now drawn in its own facet, UNASSIGNED_FAMILY, with tile number 0 (no gene), and its
+# modification type in the axis label. Sources: MicrobeMod *_motifs_with_RM_genes.tsv (MM-obs) and, PacBio
+# only, *_PBkinetics*_motifs_with_RM_genes.tsv (PB-obs). Rules, per unassigned row (n_matched_genes == 0):
+#   excluded   motif in the --exclude=M1,M2 list               -> not plotted, named in the caption
+#   crosstalk  same motif assigned/called as another type, or flagged likely_5mC_crosstalk (the duplicate-motif
+#              rule: the 5mC entry is kept)                     -> not plotted, named in the caption (as before)
+#   added to existing column   motif already plotted from a gene-linked source -> its source joins that column
+#   plotted as Unassigned      otherwise
+UNASSIGNED_FAMILY <- "Unassigned\n(methylation only)"
+
+# "--exclude=RC,GATC" values -> normalised motifs (upper case, N-runs expanded)
+parse_exclude <- function(exclude_args) {
+  m <- unlist(strsplit(sub("^--exclude=", "", exclude_args), "[,;[:space:]]+"))
+  m <- m[!is.na(m) & m != ""]
+  if (!length(m)) character() else expand_n(toupper(m))
+}
+
+# PacBio motif table written next to the PB-obs per-gene table by pacbio/pbmotifs_with_RM_genes.py
+pb_motifs_file_for <- function(pb_observed_file) {
+  if (is.null(pb_observed_file) || !nzchar(pb_observed_file)) return(NULL)
+  f <- sub("_RM_genes_with_observed_motifs\\.tsv$", "_motifs_with_RM_genes.tsv", pb_observed_file)
+  if (f == pb_observed_file || !file.exists(f)) { warning("no PacBio motif table next to ", pb_observed_file); return(NULL) }
+  f
+}
+
+# Facet order: families alphabetically, the methylation-only facet last
+order_families <- function(fam) {
+  lv <- sort(unique(as.character(fam)))
+  factor(fam, levels = c(setdiff(lv, UNASSIGNED_FAMILY), intersect(lv, UNASSIGNED_FAMILY)))
+}
+
+# Returns list(rows = rows to bind to read_motif_sources() output, table = one row per unassigned motif with
+# its status, caption = caption lines or NULL).
+methylation_only_motifs <- function(long_tbl, mm_mwg_file, pb_mwg_file = NULL, exclude = character(),
+                                    width = 112) {
+  read_un <- function(file, source, type_col) {
+    if (is.null(file) || !file.exists(file)) return(NULL)
+    d <- read.delim(file, check.names = FALSE, stringsAsFactors = FALSE, na.strings = c("", "NA"))
+    if (!nrow(d)) return(NULL)
+    n <- suppressWarnings(as.integer(d$n_matched_genes)); n[is.na(n)] <- 0L
+    d$motif <- expand_n(toupper(d$Motif))
+    other <- vapply(seq_len(nrow(d)), function(i)
+      paste(setdiff(unique(d$Methylation_type[n > 0 & d$motif == d$motif[i]]), d$Methylation_type[i]),
+            collapse = "/"), character(1))
+    tibble::tibble(
+      source = source, motif = d$motif, Motif = d$Motif,
+      type   = if (type_col %in% names(d)) d[[type_col]] else d$Methylation_type,
+      sites  = if ("Methylated_sites" %in% names(d)) d$Methylated_sites else d$nDetected,
+      crosstalk_with = other,
+      flag   = if ("flag" %in% names(d)) coalesce(d$flag, "") else "")[n == 0, ]
+  }
+  un <- bind_rows(read_un(mm_mwg_file, "MM-obs", "Methylation_type"),
+                  read_un(pb_mwg_file, "PB-obs", "pb_modificationType"))   # PacBio's own type names (m4C, ...)
+  if (!nrow(un)) return(list(rows = NULL, table = NULL, caption = NULL))
+  un <- un %>% mutate(status = case_when(
+    motif %in% exclude ~ "excluded",
+    crosstalk_with != "" | flag == "likely_5mC_crosstalk" ~ "crosstalk",
+    motif %in% long_tbl$motif ~ "added to existing column",
+    TRUE ~ "plotted as Unassigned"))
+
+  existing <- long_tbl %>% distinct(motif, motif_label, family, motif_kind) %>%
+    group_by(motif) %>% slice(1) %>% ungroup()
+  rows <- un %>% filter(status %in% c("plotted as Unassigned", "added to existing column")) %>%
+    group_by(motif) %>% mutate(types = paste(unique(type), collapse = "/")) %>% ungroup() %>%
+    left_join(existing, by = "motif") %>%
+    transmute(source = factor(source, levels = SOURCE_LEVELS), gene = NA_character_, motif_raw = Motif,
+              system = NA_character_, operon = NA_character_, motif,
+              motif_label = coalesce(motif_label, paste0(compress_n(motif), " (", types, ")")),
+              family = coalesce(family, UNASSIGNED_FAMILY),
+              motif_kind = coalesce(motif_kind, "methylation"))
+
+  cap <- c(
+    if (any(un$status == "plotted as Unassigned"))
+      "Unassigned (methylation only) = motif observed in the methylation data that matches no R-M gene (0 genes).",
+    if (any(un$status == "crosstalk")) with(un[un$status == "crosstalk", ], paste0("Not plotted: ",
+      paste(sprintf("%s as %s (%s, %s sites, no R-M gene; same motif %s, so likely crosstalk)", Motif, type, source, sites,
+                    ifelse(crosstalk_with != "", paste("assigned as", crosstalk_with), "also called 5mC")),
+            collapse = "; "), ".")),
+    if (any(un$status == "excluded")) with(un[un$status == "excluded", ], paste0("Excluded by request: ",
+      paste(sprintf("%s (%s, %s, %s sites)", Motif, type, source, sites), collapse = "; "), ".")))
+  list(rows = rows, table = un,
+       caption = if (length(cap)) paste(vapply(cap, wrap_caption, "", width = width), collapse = "\n") else NULL)
 }
 
 # Original ECOR metadata join, kept for runs on ECOR strains. Returns the table unchanged

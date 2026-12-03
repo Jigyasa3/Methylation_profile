@@ -1,0 +1,5 @@
+#!/bin/bash
+# MicrobeMod from its conda env, with modkit 0.6.3 ahead of the env's 0.4.0 (replaces /tools/bin/MicrobeMod)
+source "$(dirname "$0")/../env.sh"
+export PATH=$MODKIT_ENV/bin:$MICROBEMOD_ENV/bin:$PATH
+exec "$MICROBEMOD_ENV/bin/MicrobeMod" "$@"

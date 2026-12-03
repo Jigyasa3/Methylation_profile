@@ -1,0 +1,6 @@
+#!/bin/bash
+# defense-finder from the DefenseFinder conda env, pinned to the 3.1.0 models (replaces /tools/bin/defense-finder)
+source "$(dirname "$0")/../env.sh"
+export PATH=$DEFENSEFINDER_ENV/bin:$PATH
+if [ "${1:-}" = run ]; then shift; exec "$DEFENSEFINDER_ENV/bin/defense-finder" run --models-dir "$DEFENSEFINDER_MODELS" "$@"; fi
+exec "$DEFENSEFINDER_ENV/bin/defense-finder" "$@"

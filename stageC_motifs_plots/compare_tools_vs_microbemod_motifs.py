@@ -77,6 +77,11 @@ def main():
 
     pp = pd.read_csv(a.tool_motifs, dtype=str).fillna("")
     mm = pd.read_csv(a.mm_rm_genes, sep="\t").fillna("")
+    # fix: MicrobeMod lists a fused protein once per domain (E. lenta contig_1_1069: Type I MT and SP rows,
+    # same operon/homolog); mm.loc[g] then returns a frame. Keep one row per gene, gene types joined ("MT/SP").
+    if mm["Gene"].duplicated().any():
+        gtype = mm.groupby("Gene", sort=False)["Gene type"].agg(lambda s: "/".join(dict.fromkeys(s)))
+        mm = mm.drop_duplicates("Gene").assign(**{"Gene type": lambda d: d["Gene"].map(gtype)})
     mseq, pseq, dseq = proteins(a.mm_faa), proteins(a.padloc_faa), proteins(a.df_prt)
     df_gene_of = dict(pd.read_csv(a.df_genes, sep="\t")[["hit_id", "gene_name"]].values) if a.df_genes else {}
 
