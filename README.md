@@ -92,7 +92,7 @@ drivers; each script states its inputs and outputs in its header comment.
 ## Running it
 
 Nanopore and assembly-only runs use the main folders (below); **PacBio HiFi runs use
-`pacbio/`** — jump to [PacBio HiFi data](#pacbio-hifi-data).
+`pacbio/`** — see **PacBio HiFi data** below.
 
 A single genome, assembly only:
 
@@ -146,7 +146,7 @@ The 5th argument of the second driver (added 2026-11-09) lists motifs never draw
 on the heatmaps; motifs seen only in the methylation data are otherwise drawn in an
 "Unassigned (methylation only)" facet.
 
-### PacBio HiFi data
+**PacBio HiFi data**
 
 Use [`pacbio/`](pacbio/). Fill in `pacbio/env.sh` once (tool and database
 locations), then:
