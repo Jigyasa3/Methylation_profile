@@ -57,6 +57,7 @@ sequence alone.
 | `stageB_postprocess/` | per-tool post-processing: filter PADLOC to complete systems, compare DefenseFinder with PADLOC, combine MicrobeMod motifs with its RM genes, methylation-run comparisons |
 | `stageC_motifs_plots/` | REBASE motif assignment, the motif-informative filter, tool-vs-MicrobeMod comparison, the heatmaps and the cross-checks |
 | `drivers/` | end-to-end drivers that run a whole sample through the ordered steps |
+| nanopore (`stageA_run_tools/`, `stageB_postprocess/`, `stageC_motifs_plots/`, `drivers/`) | **the nanopore pipeline** (also for assembly-only runs): the four folders above, steps 1, 1q, 2–21; cluster paths (`/tools`, `/camo`) |
 | `pacbio/` | **self-contained PacBio pipeline**: the same stage layout and drivers, plus SMRT Link kinetics (5k), PB-obs motifs (8p, 16), one `env.sh` for all paths, `bin/` tool wrappers and `smalr_feasibility/`. Runs nanopore data exactly like the main folders. See [`pacbio/README.md`](pacbio/README.md) |
 | `docs/RUN_ORDER.md` | the step-by-step reference: inputs, outputs and rationale for every step |
 | `MANIFEST.sha256` | sha256 of every script as published |
@@ -123,6 +124,8 @@ Rscript   stageC_motifs_plots/defensefinder_padloc_rebase_motif_filter.R \
           out/rebase/PREFIX_rebase_blastp_hits.tsv out/PREFIX
 ```
 
+**Nanopore data**
+
 With nanopore reads, add steps 1 and 5 first:
 
 ```bash
@@ -154,8 +157,11 @@ bash pacbio/drivers/run_motif_steps_sample.sh <sample_dir> <prefix> 12 '<heatmap
 ```
 
 The platform is detected from the BAM (`@RG PL:PACBIO`; override with
-`PLATFORM=pacbio|ont`). On PacBio data the pipeline differs from the nanopore
-one in these places:
+`PLATFORM=pacbio|ont`).
+
+**Changes between pipelines**
+
+On PacBio data the pipeline differs from the nanopore one in these places:
 
 | Step | Nanopore | PacBio |
 |---|---|---|
