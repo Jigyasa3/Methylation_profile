@@ -90,6 +90,9 @@ drivers; each script states its inputs and outputs in its header comment.
 
 ## Running it
 
+Nanopore and assembly-only runs use the main folders (below); **PacBio HiFi runs use
+`pacbio/`** — jump to [PacBio HiFi data](#pacbio-hifi-data).
+
 A single genome, assembly only:
 
 ```bash

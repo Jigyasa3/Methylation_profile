@@ -3,6 +3,9 @@
 From raw nanopore reads and an assembly to the two motif heatmaps, on the NRP cluster
 (namespace `ucb-rubin-lab`). Written 2026-10-08.
 
+**PacBio HiFi data:** use the `pacbio/` pipeline — see [PacBio pipeline (`pacbio/`)](#pacbio-pipeline-pacbio) at the
+end of this file. Steps added on 2026-11-09 (1q, 17-21, the Unassigned facet): [Additions of 2026-11-09](#additions-of-2026-11-09-main-folders-and-pacbio).
+
 Every step was verified on 2026-10-08: **40/40 declared inputs and outputs present, 0 missing,
 no stale outputs.** Paths below are the ones that actually exist — JMH for steps 1-5 (the only
 sample with a real alignment), E. coli K-12 MG1655 for steps 6-13 (the only one taken to the plots).
